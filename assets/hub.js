@@ -17,7 +17,7 @@ function ls(k, v) { try { if (v === undefined) return localStorage.getItem(k); l
 var loaded = {};
 function load(src) {
   if (!loaded[src]) loaded[src] = new Promise(function (res, rej) {
-    var s = document.createElement('script'); s.src = src + '?v=20261201b'; s.onload = res; s.onerror = function () { delete loaded[src]; rej(); }; document.head.appendChild(s);
+    var s = document.createElement('script'); s.src = src + '?v=20261201c'; s.onload = res; s.onerror = function () { delete loaded[src]; rej(); }; document.head.appendChild(s);
   });
   return loaded[src];
 }
@@ -645,11 +645,14 @@ function tutor(n) {
       T = TUTOR = { who: who, voice: pickVoice(who.female), hist: [], left: LIMIT, started: 0, state: 'idle', heard: '', interim: '', rec: null, mr: null, chunks: [], stream: null, timer: null, silence: null, dead: false, finishing: false };
       T.kill = function () { T.dead = true; clearInterval(T.timer); clearTimeout(T.silence); try { if (T.rec) T.rec.abort(); } catch (e) {} try { if (T.mr && T.mr.state !== 'inactive') T.mr.stop(); } catch (e) {} if (T.stream) T.stream.getTracks().forEach(function (t) { t.stop(); }); VOICE = VOICE_SAVE || VOICE; stopAudio(); };
       $('tgo').disabled = true; $('terr').textContent = '';
+      try { var un = new SpeechSynthesisUtterance(' '); un.volume = 0; speechSynthesis.speak(un); } catch (e) {}
       var go = function () {
         $('tsetup').hidden = true; $('tlive').hidden = false; $('twho').innerHTML = '<b>' + who.name + '</b> · Unit ' + u.unitNumber;
         T.started = Date.now(); T.timer = setInterval(tick, 1000); tick();
         if (SR) setupRec();
-        say(null);
+        var first = String(ME.name || '').split(' ')[0], q1 = (u.suggestedQuestions || [])[0] || 'Can you tell me a little about yourself?';
+        var hello = 'Hello' + (first ? ' ' + first : '') + '! I am ' + who.name + ', your speaking tutor. Today we will talk about ' + u.title.toLowerCase() + '. ' + q1;
+        T.hist.push({ role: 'tutor', text: hello }); bubble('tutor', hello); speakT(hello);
       };
       if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder) {
         navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }).then(function (stream) {
@@ -697,10 +700,13 @@ function tutor(n) {
       if (T.dead) return;
       if (studentText) T.hist.push({ role: 'student', text: studentText });
       state('thinking', T.who.name + ' is thinking…');
+      var slow = setTimeout(function () { if (T.state === 'thinking' && !T.dead) $('tstate').textContent = T.who.name + ' is still thinking… the internet may be slow.'; }, 7000);
       A.call('tutorTurn', { unit: u, history: T.hist.map(function (m) { return { role: m.role, text: m.text }; }), tutor: T.who.name, secondsLeft: T.left }).then(function (r) {
+        clearTimeout(slow);
         if (T.dead) return;
         if (authFail(r)) return;
         if (!r.ok) { state('idle', (r.error || 'Connection problem.') + ' Tap the microphone to try again.'); return; }
+        if (r.model) try { console.log('[tutor] ' + r.model + ' ' + r.ms + ' ms'); } catch (e) {}
         var lastStudent = T.hist.length && T.hist[T.hist.length - 1].role === 'student';
         T.hist.push({ role: 'tutor', text: r.reply });
         bubble('tutor', r.reply, lastStudent ? r.correction : null);
@@ -709,7 +715,9 @@ function tutor(n) {
       });
     }
     function setupRec() {
-      var rec = T.rec = new SR(); rec.lang = 'en-IN'; rec.continuous = true; rec.interimResults = true;
+      var mob = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent);
+      var rec = T.rec = new SR(); rec.lang = 'en-IN'; rec.continuous = !mob; rec.interimResults = true;
+      rec.onaudiostart = function () { T.micOk = true; };
       rec.onresult = function (e) {
         if (T.state !== 'listening') return;
         var fin = '', itm = '';
@@ -732,6 +740,8 @@ function tutor(n) {
       if (!T.rec) { state('idle', 'Type your answer below and press Send.'); return; }
       state('listening', 'Listening… speak now. Stop for a moment to send.');
       try { T.rec.start(); } catch (e) {}
+      // Some phones cannot record and recognise at the same time: if the mic never starts, stop the recording.
+      if (T.mr && !T.micOk) setTimeout(function () { if (!T.micOk && T.mr && T.state === 'listening' && !T.dead) { try { T.mr.stop(); } catch (e) {} T.mr = null; try { T.rec.abort(); } catch (e) {} setTimeout(function () { try { T.rec.start(); } catch (e) {} }, 300); } }, 4000);
     }
     function stopListen() { clearTimeout(T.silence); if (T.state === 'listening') { T.state = 'idle'; try { T.rec.stop(); } catch (e) {} } }
     function sendHeard() {
