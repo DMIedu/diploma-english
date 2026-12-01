@@ -3,7 +3,7 @@
 var C = window.DMI_CONFIG, A = window.DMI_API, app = document.getElementById('app');
 var $ = function (i) { return document.getElementById(i); };
 if (!A.token()) { location.replace('index.html'); return; }
-var FIRST = false, ME = A.user() || {}, DATA = { results: [], writing: [], loaded: false }, EXAM = null, lastHash = location.hash, skipHash = false;
+var FIRST = false, ME = A.user() || {}, DATA = { results: [], writing: [], speaking: [], loaded: false }, EXAM = null, lastHash = location.hash, skipHash = false;
 var LEVELS = ['A1', 'A2', 'B1', 'B2'], LEVEL_NAMES = { A1: 'Beginner', A2: 'Elementary', B1: 'Intermediate', B2: 'Upper intermediate' };
 $('hl').textContent = C.HOTLINE;
 
@@ -27,7 +27,7 @@ function authFail(r) { if (r && r.code === 'AUTH') { A.clear(); alert(r.error ||
 function refresh() {
   return A.call('myResults').then(function (r) {
     if (authFail(r)) return r;
-    if (r.ok) { DATA.results = r.results || []; DATA.writing = r.writing || []; DATA.loaded = true; }
+    if (r.ok) { DATA.results = r.results || []; DATA.writing = r.writing || []; DATA.speaking = r.speaking || []; DATA.loaded = true; }
     return r;
   });
 }
@@ -101,14 +101,15 @@ function route() {
   EXAM = null; examOn(false); stopAudio(); lastHash = location.hash;
   app.onclick = null; app.onchange = null;
   if (REC) { try { REC.mr.stop(); } catch (e) {} }
+  if (TUTOR) { TUTOR.kill(); TUTOR = null; }
   var h = decodeURIComponent(location.hash.slice(1) || 'home'), p = h.split('/');
   Array.prototype.forEach.call(document.querySelectorAll('#nav a'), function (a) {
-    var on = a.dataset.r === ({ vtest: 'vocab', lpaper: 'listening', rpaper: 'reading', wtask: 'writing', sunit: 'speaking' }[p[0]] || p[0]);
+    var on = a.dataset.r === ({ vtest: 'vocab', lpaper: 'listening', rpaper: 'reading', wtask: 'writing', sunit: 'speaking', tutor: 'speaking' }[p[0]] || p[0]);
     a.classList.toggle('on', on); if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
   });
   window.scrollTo(0, 0);
   var R = { home: home, vocab: vocab, vtest: vtest, listening: listening, lpaper: lpaper, reading: reading, rpaper: rpaper,
-            writing: writing, wtask: wtask, speaking: speaking, sunit: sunit, results: results, account: account }[p[0]] || home;
+            writing: writing, wtask: wtask, speaking: speaking, sunit: sunit, tutor: tutor, results: results, account: account }[p[0]] || home;
   R(p[1], p[2]);
 }
 window.addEventListener('hashchange', route);
@@ -544,10 +545,11 @@ function speaking() {
   loading();
   load('assets/data/speaking.js').then(function () {
     var U = window.DMI_SPEAKING;
-    app.innerHTML = '<main class="wrap"><div class="eyebrow">Spoken English · units 41–80</div><h2>Speaking</h2><p class="muted" style="margin-top:0">Listen to the questions, record your answer, and play it back to check yourself. Recordings stay on your phone or computer.</p>' +
-      '<div class="msg warn">🤖 The AI speaking tutor is coming soon to this hub.</div><div class="grid" style="margin-top:12px">' + U.map(function (u) {
-        var dn = best('Speaking', 'Speaking Unit ' + u.unitNumber) !== null;
-        return '<a class="tile' + (dn ? ' done' : '') + '" href="#sunit/' + u.unitNumber + '"><span class="badge ' + (dn ? 'ok' : 'grey') + '">' + (dn ? '✓ ' : '') + 'Unit ' + u.unitNumber + '</span><b>' + esc(u.title) + '</b><span>' + esc(u.level) + '</span></a>';
+    app.innerHTML = '<main class="wrap"><div class="eyebrow">Spoken English · units 41–80</div><h2>Speaking</h2><p class="muted" style="margin-top:0">Open a unit to practise on your own (listen, record and play back your answers), or talk with the <b>AI speaking tutor</b> for 6 minutes: it asks you questions, listens, replies and corrects your mistakes, and gives you marks out of 100. Your teacher can see both.</p>' +
+      '<div class="grid" style="margin-top:12px">' + U.map(function (u) {
+        var dn = best('Speaking', 'Speaking Unit ' + u.unitNumber), ai = DATA.speaking.filter(function (x) { return String(x.unit) === String(u.unitNumber) && x.aiScore; }).map(function (x) { return parseInt(x.aiScore, 10) || 0; });
+        var lab = ai.length ? 'AI best ' + Math.max.apply(null, ai) + '/100' : dn !== null ? '✓ Practised' : 'Unit ' + u.unitNumber;
+        return '<a class="tile' + (dn !== null ? ' done' : '') + '" href="#sunit/' + u.unitNumber + '"><span class="badge ' + (dn !== null ? 'ok' : 'grey') + '">' + lab + '</span><b>' + (ai.length || dn !== null ? 'Unit ' + u.unitNumber + ' · ' : '') + esc(u.title) + '</b><span>' + esc(u.level) + '</span></a>';
       }).join('') + '</div></main>';
   }, failLoad);
 }
@@ -559,7 +561,8 @@ function sunit(n) {
     if (!u) { location.hash = '#speaking'; return; }
     var lines = String(u.dialoguePreview || '').split(/\s\/\s/);
     app.innerHTML = '<main class="wrap"><a href="#speaking" class="muted">← All units</a><div class="eyebrow" style="margin-top:8px">Unit ' + u.unitNumber + ' · ' + esc(u.level) + '</div><h2>' + esc(u.title) + '</h2><p>' + esc(u.focus) + '</p>' +
-      '<div class="split"><section><h3>Model dialogue</h3><div class="passage" style="white-space:normal">' + lines.map(function (l) { return '<p style="margin:0 0 8px">' + esc(l) + '</p>'; }).join('') + '</div><button class="btn sm" id="sd">🔊 Listen to the dialogue</button>' +
+      '<a class="card tutorcta" href="#tutor/' + u.unitNumber + '"><span class="tico" aria-hidden="true">🤖</span><span><b>New: talk with the AI tutor · 6 minutes</b><span class="muted">The tutor speaks to you, asks this unit\'s questions, listens, replies and corrects you. Marks out of 100 at the end.</span></span><span class="btn pri">Start</span></a>' +
+      '<h3 style="margin-top:22px">Practise on your own</h3><div class="split"><section><h3>Model dialogue</h3><div class="passage" style="white-space:normal">' + lines.map(function (l) { return '<p style="margin:0 0 8px">' + esc(l) + '</p>'; }).join('') + '</div><button class="btn sm" id="sd">🔊 Listen to the dialogue</button>' +
       '<h3 style="margin-top:20px">Key words</h3><div class="chips">' + (u.keyVocabulary || []).map(function (k) { return '<button class="chip" data-say="' + esc(k) + '">🔊 ' + esc(k) + '</button>'; }).join('') + '</div></section>' +
       '<section><h3>Answer the questions</h3><p class="muted" style="margin-top:0">Listen, then press Record and answer in 2–3 full sentences.</p>' + (u.suggestedQuestions || []).map(function (q, i) {
         return '<div class="qq"><p class="t">' + (i + 1) + '. ' + esc(q) + '</p><div class="row" style="justify-content:flex-start;margin-top:6px"><button class="btn sm" data-say="' + esc(q) + '">🔊 Listen</button><button class="btn sm pri" data-rec="' + i + '">🎙 Record answer</button></div><div id="pb' + i + '"></div></div>';
@@ -596,6 +599,209 @@ function sunit(n) {
   }, failLoad);
 }
 
+/* ---------------- AI speaking tutor ---------------- */
+var TUTOR = null, VOICE_SAVE = null;
+var TUTORS = [{ id: 'sarah', name: 'Ms. Sarah', female: true }, { id: 'david', name: 'Mr. David', female: false }];
+function pickVoice(female) {
+  var vs = (window.speechSynthesis && speechSynthesis.getVoices()) || [], en = vs.filter(function (v) { return /^en[-_]/i.test(v.lang); });
+  var fem = /female|zira|samantha|susan|hazel|libby|sonia|serena|karen|moira|tessa|fiona|victoria|aria|jenny|natasha|heera|veena/i;
+  var mal = /\bmale\b|david|george|ryan|guy|daniel|alex|fred|mark|james|thomas|ravi|rishi/i;
+  var pref = en.filter(function (v) { return female ? fem.test(v.name) && !/\bmale\b/i.test(v.name) : mal.test(v.name) && !/female/i.test(v.name); });
+  var gb = function (l) { return l.filter(function (v) { return /en[-_](GB|IN|AU)/i.test(v.lang); })[0]; };
+  return gb(pref) || pref[0] || gb(en) || en[0] || null;
+}
+function tutor(n) {
+  loading();
+  load('assets/data/speaking.js').then(function () {
+    var u = window.DMI_SPEAKING.filter(function (x) { return String(x.unitNumber) === String(n); })[0];
+    if (!u) { location.hash = '#speaking'; return; }
+    var SR = window.SpeechRecognition || window.webkitSpeechRecognition, LIMIT = 6 * 60;
+    var tsel = (function () { try { return localStorage.getItem('dmi_de_tutor') || 'sarah'; } catch (e) { return 'sarah'; } })();
+    app.innerHTML = '<main class="wrap tutorwrap"><a href="#sunit/' + u.unitNumber + '" class="muted">← Unit ' + u.unitNumber + '</a>' +
+      '<div class="eyebrow" style="margin-top:8px">AI speaking tutor · Unit ' + u.unitNumber + ' · ' + esc(u.level) + '</div><h2>' + esc(u.title) + '</h2>' +
+      '<div id="tsetup"><p style="margin-top:0">Talk with your tutor for <b>6 minutes</b>. The tutor speaks to you, asks questions about this unit, listens and replies. When you stop talking for a moment, your answer is sent automatically.</p>' +
+      '<h3>Choose your tutor</h3><div class="tpick" role="radiogroup" aria-label="Tutor">' + TUTORS.map(function (t) {
+        return '<button type="button" class="tcard' + (t.id === tsel ? ' on' : '') + '" role="radio" aria-checked="' + (t.id === tsel) + '" data-t="' + t.id + '"><span class="tav" aria-hidden="true">' + (t.female ? '👩‍🏫' : '👨‍🏫') + '</span><b>' + t.name + '</b><span class="muted">' + (t.female ? 'Female voice' : 'Male voice') + '</span></button>';
+      }).join('') + '</div>' +
+      '<div class="card" style="margin-top:14px"><b>Before you start</b><ul style="margin:6px 0 0"><li>Use <b>Google Chrome</b> in a quiet place. Headphones help.</li><li>Allow the <b>microphone</b> when the browser asks.</li><li>Answer in full sentences. Say "Can you repeat, please?" if you did not understand.</li><li>Your voice is recorded and saved for your teacher.</li></ul></div>' +
+      (SR ? '' : '<div class="msg warn" style="margin-top:12px">This browser cannot understand speech. Please open the hub in <b>Google Chrome</b>. You can still type your answers.</div>') +
+      '<div class="err" id="terr" role="alert"></div><p><button class="btn pri big" id="tgo">🎙 Start 6-minute session</button></p></div>' +
+      '<div id="tlive" hidden><div class="tbar"><span id="twho"></span><span class="ttime" id="ttime">6:00</span><button class="btn sm" id="tend">Finish now</button></div>' +
+      '<div class="tchat" id="tchat" aria-live="polite"></div>' +
+      '<div class="tmic"><button class="micbtn" id="tmic" aria-label="Microphone"><span id="tmicIco">🎙</span></button><div id="tstate" class="muted">Starting…</div><div id="tint" class="tint"></div>' +
+      '<form id="ttype" class="ttype"><input type="text" id="ttxt" placeholder="Or type your answer here" autocomplete="off" aria-label="Type your answer"><button class="btn sm">Send</button></form></div></div>' +
+      '<div id="tdone" hidden></div></main>';
+    app.onclick = function (e) {
+      var c = e.target.closest('[data-t]'); if (!c || $('tsetup').hidden) return;
+      tsel = c.dataset.t; try { localStorage.setItem('dmi_de_tutor', tsel); } catch (er) {}
+      Array.prototype.forEach.call(document.querySelectorAll('.tcard'), function (b) { var on = b === c; b.classList.toggle('on', on); b.setAttribute('aria-checked', on); });
+    };
+    try { speechSynthesis.getVoices(); } catch (e) {}
+    $('tgo').onclick = start;
+
+    var T = null;
+    function start() {
+      var who = TUTORS.filter(function (t) { return t.id === tsel; })[0] || TUTORS[0];
+      T = TUTOR = { who: who, voice: pickVoice(who.female), hist: [], left: LIMIT, started: 0, state: 'idle', heard: '', interim: '', rec: null, mr: null, chunks: [], stream: null, timer: null, silence: null, dead: false, finishing: false };
+      T.kill = function () { T.dead = true; clearInterval(T.timer); clearTimeout(T.silence); try { if (T.rec) T.rec.abort(); } catch (e) {} try { if (T.mr && T.mr.state !== 'inactive') T.mr.stop(); } catch (e) {} if (T.stream) T.stream.getTracks().forEach(function (t) { t.stop(); }); VOICE = VOICE_SAVE || VOICE; stopAudio(); };
+      $('tgo').disabled = true; $('terr').textContent = '';
+      var go = function () {
+        $('tsetup').hidden = true; $('tlive').hidden = false; $('twho').innerHTML = '<b>' + who.name + '</b> · Unit ' + u.unitNumber;
+        T.started = Date.now(); T.timer = setInterval(tick, 1000); tick();
+        if (SR) setupRec();
+        say(null);
+      };
+      if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder) {
+        navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }).then(function (stream) {
+          T.stream = stream;
+          try {
+            var mt = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg'].filter(function (m) { return MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(m); })[0];
+            T.mr = new MediaRecorder(stream, mt ? { mimeType: mt, audioBitsPerSecond: 24000 } : { audioBitsPerSecond: 24000 });
+            T.mr.ondataavailable = function (ev) { if (ev.data && ev.data.size) T.chunks.push(ev.data); };
+            T.mr.start(1000);
+          } catch (e) { T.mr = null; }
+          go();
+        }).catch(function () { $('tgo').disabled = false; $('terr').textContent = 'Please allow the microphone (click the 🔒 icon in the address bar), then press Start again.'; TUTOR = null; });
+      } else go();
+    }
+    function tick() {
+      if (T.dead) return;
+      T.left = Math.max(0, LIMIT - Math.floor((Date.now() - T.started) / 1000));
+      $('ttime').textContent = Math.floor(T.left / 60) + ':' + ('0' + T.left % 60).slice(-2);
+      $('ttime').classList.toggle('low', T.left <= 30);
+      if (T.left <= 0 && !T.finishing && T.state !== 'thinking' && T.state !== 'speaking') finish(true);
+    }
+    function state(s, msg) {
+      T.state = s; $('tstate').textContent = msg || '';
+      $('tmic').className = 'micbtn ' + s; $('tmicIco').textContent = s === 'listening' ? '⏹' : s === 'speaking' ? '🔊' : s === 'thinking' ? '…' : '🎙';
+      $('tmic').setAttribute('aria-label', s === 'listening' ? 'Send my answer now' : s === 'speaking' ? 'Skip and answer now' : 'Start speaking');
+    }
+    function bubble(role, text, corr) {
+      if (corr) { var c = document.createElement('div'); c.className = 'tcorr'; c.innerHTML = '✏️ <del>' + esc(corr.original) + '</del> → <ins>' + esc(corr.better) + '</ins>' + (corr.why ? '<div class="muted">' + esc(corr.why) + '</div>' : ''); $('tchat').appendChild(c); }
+      var d = document.createElement('div'); d.className = 'tmsg ' + role;
+      d.innerHTML = '<div class="tw">' + (role === 'tutor' ? T.who.name : 'You') + '</div><div class="tb">' + esc(text) + '</div>' + (role === 'tutor' ? '<button type="button" class="linkbtn">🔊 Listen again</button>' : '');
+      if (role === 'tutor') d.querySelector('button').onclick = function () { if (T.state !== 'thinking' && !T.finishing) { stopListen(); speakT(text); } };
+      $('tchat').appendChild(d);
+      d.scrollIntoView({ behavior: 'smooth', block: 'end' });
+    }
+    function speakT(text, then) {
+      state('speaking', T.who.name + ' is speaking… (tap the button to answer straight away)');
+      if (VOICE_SAVE === null) VOICE_SAVE = VOICE || false;
+      VOICE = T.voice;
+      var done = false, wd = setTimeout(fin, Math.max(6000, (String(text).split(/\s+/).length / 2.2) * 1000 + 5000));
+      T.fin = fin;
+      function fin() { if (done) return; done = true; clearTimeout(wd); VOICE = VOICE_SAVE || null; if (T.dead) return; if (then) then(); else if (!T.finishing) listen(); }
+      speak(text, 0.92, fin);
+    }
+    function say(studentText) {
+      if (T.dead) return;
+      if (studentText) T.hist.push({ role: 'student', text: studentText });
+      state('thinking', T.who.name + ' is thinking…');
+      A.call('tutorTurn', { unit: u, history: T.hist.map(function (m) { return { role: m.role, text: m.text }; }), tutor: T.who.name, secondsLeft: T.left }).then(function (r) {
+        if (T.dead) return;
+        if (authFail(r)) return;
+        if (!r.ok) { state('idle', (r.error || 'Connection problem.') + ' Tap the microphone to try again.'); return; }
+        var lastStudent = T.hist.length && T.hist[T.hist.length - 1].role === 'student';
+        T.hist.push({ role: 'tutor', text: r.reply });
+        bubble('tutor', r.reply, lastStudent ? r.correction : null);
+        if (T.left <= 0 || r.limit) { speakT(r.reply, function () { finish(true); }); return; }
+        speakT(r.reply);
+      });
+    }
+    function setupRec() {
+      var rec = T.rec = new SR(); rec.lang = 'en-IN'; rec.continuous = true; rec.interimResults = true;
+      rec.onresult = function (e) {
+        if (T.state !== 'listening') return;
+        var fin = '', itm = '';
+        for (var i = e.resultIndex; i < e.results.length; i++) { if (e.results[i].isFinal) fin += e.results[i][0].transcript + ' '; else itm += e.results[i][0].transcript; }
+        if (fin) T.heard += fin; T.interim = itm;
+        $('tint').textContent = (T.heard + T.interim).trim();
+        clearTimeout(T.silence);
+        if ((T.heard + T.interim).trim()) T.silence = setTimeout(sendHeard, 1700);
+      };
+      rec.onerror = function (e) {
+        if (e.error === 'not-allowed' || e.error === 'service-not-allowed') { T.rec = null; state('idle', 'Speech recognition is blocked here. Please type your answers below.'); }
+        else if (e.error === 'audio-capture' && T.mr) { try { T.mr.stop(); } catch (er) {} T.mr = null; }
+      };
+      rec.onend = function () { if (!T.dead && T.state === 'listening') { try { rec.start(); } catch (er) {} } };
+    }
+    function listen() {
+      if (T.dead || T.finishing) return;
+      if (T.left <= 0) { finish(true); return; }
+      T.heard = ''; T.interim = ''; $('tint').textContent = '';
+      if (!T.rec) { state('idle', 'Type your answer below and press Send.'); return; }
+      state('listening', 'Listening… speak now. Stop for a moment to send.');
+      try { T.rec.start(); } catch (e) {}
+    }
+    function stopListen() { clearTimeout(T.silence); if (T.state === 'listening') { T.state = 'idle'; try { T.rec.stop(); } catch (e) {} } }
+    function sendHeard() {
+      var t = (T.heard + ' ' + T.interim).replace(/\s+/g, ' ').trim();
+      if (!t || T.state !== 'listening') return;
+      stopListen(); $('tint').textContent = '';
+      bubble('student', t); say(t);
+    }
+    $('tmic').onclick = function () {
+      if (T.finishing) return;
+      if (T.state === 'listening') { if ((T.heard + T.interim).trim()) sendHeard(); return; }
+      if (T.state === 'speaking') { stopAudio(); if (T.fin) T.fin(); return; }
+      if (T.state === 'idle') { if (T.hist.length && T.hist[T.hist.length - 1].role === 'student') say(null); else listen(); }
+    };
+    $('ttype').onsubmit = function (e) {
+      e.preventDefault(); var t = $('ttxt').value.trim(); if (!t || T.state === 'thinking' || T.finishing) return;
+      $('ttxt').value = ''; stopListen(); stopAudio(); bubble('student', t); say(t);
+    };
+    $('tend').onclick = function () {
+      var n2 = T.hist.filter(function (m) { return m.role === 'student'; }).length;
+      if (n2 < 2) { if (!confirm('You have answered only ' + n2 + ' time' + (n2 === 1 ? '' : 's') + '. Leave without marks?')) return; T.kill(); TUTOR = null; location.hash = '#sunit/' + u.unitNumber; return; }
+      if (confirm('Finish the session now and get your marks?')) finish(false);
+    };
+    function finish(timeUp) {
+      if (T.finishing || T.dead) return; T.finishing = true; clearInterval(T.timer); stopListen(); stopAudio();
+      var said = T.hist.filter(function (m) { return m.role === 'student'; }), secs = Math.round((Date.now() - T.started) / 1000);
+      var proceed = function (blob) {
+        if (T.stream) T.stream.getTracks().forEach(function (t) { t.stop(); });
+        $('tlive').hidden = true; $('tdone').hidden = false;
+        if (said.length < 2) { TUTOR = null; $('tdone').innerHTML = '<div class="msg warn">' + (timeUp ? 'Time is up, but you' : 'You') + ' answered only ' + said.length + ' time' + (said.length === 1 ? '' : 's') + '. Speak at least 2 answers to get marks.</div><p><button class="btn pri" id="tagain">Try again</button></p>'; $('tagain').onclick = function () { tutor(n); }; return; }
+        $('tdone').innerHTML = '<div class="msg warn">' + (timeUp ? '⏰ Time is up! ' : '') + 'Marking your speaking and saving your recording… this can take up to a minute. Please keep this page open.</div>';
+        var send = function (b64) {
+          A.call('tutorFinish', { unit: u, history: T.hist.map(function (m) { return { role: m.role, text: m.text }; }), seconds: secs, audio: b64 || '', mime: blob ? blob.type : '' }).then(function (r) {
+            if (authFail(r)) return;
+            if (!r.ok) { $('tdone').innerHTML = '<div class="msg bad">Not saved: ' + esc(r.error || 'no connection') + '</div><p><button class="btn pri" id="tretry">Try saving again</button></p>'; $('tretry').onclick = function () { $('tdone').innerHTML = '<div class="msg warn">Saving…</div>'; send(b64); }; return; }
+            TUTOR = null;
+            var sc = parseInt(r.aiScore, 10) || 0;
+            DATA.speaking.push({ time: new Date().toISOString(), unit: String(u.unitNumber), title: u.title, minutes: Math.max(1, Math.round(secs / 60)), aiScore: r.aiScore, aiFeedback: r.feedback, audioUrl: r.audioUrl });
+            DATA.results.push({ time: new Date().toISOString(), skill: 'Speaking', test: 'Speaking Unit ' + u.unitNumber, score: sc, max: 100, percent: sc });
+            $('tdone').innerHTML = '<div class="msg ok">✓ Saved. Your teacher can see your marks' + (r.audioUrl ? ' and listen to your recording' : '') + '.</div>' + speakFb(r.feedback) +
+              (blob ? '<h3>Your recording</h3><audio controls src="' + URL.createObjectURL(blob) + '" style="width:100%"></audio>' : '') +
+              '<details class="card"><summary>Full conversation</summary><div class="tchat small">' + T.hist.map(function (m) { return '<div class="tmsg ' + m.role + '"><div class="tw">' + (m.role === 'tutor' ? T.who.name : 'You') + '</div><div class="tb">' + esc(m.text) + '</div></div>'; }).join('') + '</div></details>' +
+              '<p class="row" style="justify-content:flex-start"><button class="btn pri" id="tagain">Talk again</button><a class="btn" href="#sunit/' + u.unitNumber + '">Back to unit ' + u.unitNumber + '</a><a class="btn" href="#speaking">All units</a></p>';
+            $('tagain').onclick = function () { tutor(n); };
+          });
+        };
+        if (blob && blob.size > 2000) { var fr = new FileReader(); fr.onload = function () { send(String(fr.result).split(',')[1]); }; fr.onerror = function () { send(''); }; fr.readAsDataURL(blob); }
+        else send('');
+      };
+      if (T.mr && T.mr.state !== 'inactive') { var mr = T.mr; mr.onstop = function () { proceed(T.chunks.length ? new Blob(T.chunks, { type: (mr.mimeType || 'audio/webm').split(';')[0] }) : null); }; try { mr.stop(); } catch (e) { proceed(null); } }
+      else proceed(T.chunks.length ? new Blob(T.chunks, { type: 'audio/webm' }) : null);
+    }
+  }, failLoad);
+}
+var SPARTS = [['fluency', 'Fluency & length'], ['vocabulary', 'Vocabulary'], ['grammar', 'Grammar'], ['interaction', 'Answering & interaction']];
+function speakFb(s) {
+  var j; try { j = typeof s === 'string' ? JSON.parse(s) : s; } catch (e) { return ''; }
+  if (!j) return ''; if (j.note) return '<div class="msg warn">' + esc(j.note) + '</div>';
+  if (!j.scores) return '';
+  var tot = j.total, tone = tot >= 75 ? 'ok' : tot >= 50 ? 'mid' : 'low', li = function (a) { return (a || []).map(function (x) { return '<li>' + esc(x) + '</li>'; }).join(''); };
+  var h = '<div class="wres"><div class="wscore ' + tone + '"><div><div class="eyebrow">AI speaking mark</div><div class="big">' + tot + '<small>/100</small></div></div><div style="flex:1;min-width:200px">' +
+    (j.levelReached ? '<span class="badge">Level shown: ' + esc(j.levelReached) + '</span> ' : '') + '<span class="badge grey">' + esc(j.turns || 0) + ' answers · ' + esc(j.words || 0) + ' words</span><p style="margin:8px 0 0">' + esc(j.summary || '') + '</p></div></div>';
+  h += '<div class="wbars">' + SPARTS.map(function (p) { var v = (j.scores || {})[p[0]] || 0; return '<div class="wbar"><span>' + p[1] + '</span><div class="track"><i style="width:' + (v * 4) + '%"></i></div><b>' + v + '/25</b></div>'; }).join('') + '</div>';
+  if (j.strengths && j.strengths.length) h += '<h4>What you did well</h4><ul>' + li(j.strengths) + '</ul>';
+  if (j.corrections && j.corrections.length) h += '<h4>Say it better (' + j.corrections.length + ')</h4><ol class="wcorr">' + j.corrections.map(function (x) { return '<li><div><del>' + esc(x.original) + '</del> → <ins>' + esc(x.better) + '</ins></div>' + (x.why ? '<div class="muted">' + esc(x.why) + '</div>' : '') + '</li>'; }).join('') + '</ol>';
+  if (j.usefulPhrases && j.usefulPhrases.length) h += '<h4>Useful phrases for this topic</h4><ul>' + li(j.usefulPhrases) + '</ul>';
+  if (j.nextSteps && j.nextSteps.length) h += '<h4>Practise next</h4><ul>' + li(j.nextSteps) + '</ul>';
+  return h + '<p class="muted" style="font-size:13px">AI marks are a practice guide. The AI reads your words, not your pronunciation; your teacher can listen to the recording.</p></div>';
+}
+
 /* ---------------- results & account ---------------- */
 function results(x, y, fresh) {
   if (FIRST) { FIRST = false; fresh = true; }
@@ -603,6 +809,10 @@ function results(x, y, fresh) {
   var list = DATA.results.slice().sort(function (a, b) { return new Date(b.time) - new Date(a.time); });
   var skills = ['All', 'Vocabulary', 'Listening', 'Reading', 'Speaking'];
   app.innerHTML = '<main class="wrap"><h2>My results</h2><div class="chips" id="rf">' + skills.map(function (s, i) { return '<button class="chip' + (i ? '' : ' on') + '" data-s="' + s + '">' + s + '</button>'; }).join('') + '</div><div id="rt" style="margin-top:12px"></div>' +
+    '<h3 style="margin-top:26px">Speaking with the AI tutor</h3>' + (DATA.speaking.length ? DATA.speaking.slice().sort(function (a, b) { return new Date(b.time) - new Date(a.time); }).map(function (x) {
+      return '<details class="card" style="margin-bottom:10px"><summary><b>' + fdt(x.time) + '</b> · Unit ' + esc(x.unit) + ' ' + esc(x.title || '') + ' · ' + esc(x.minutes || '') + ' min' + (x.aiScore ? ' · <span class="badge ok">AI ' + esc(x.aiScore) + '</span>' : '') + (x.mark ? ' · <span class="badge">Teacher: ' + esc(x.mark) + '</span>' : '') + '</summary>' +
+        (x.comment ? '<div class="msg ok">Teacher: ' + esc(x.comment) + '</div>' : '') + (x.audioUrl ? '<p><a href="' + esc(x.audioUrl) + '" target="_blank" rel="noopener">🎧 Listen to your recording</a></p>' : '') + speakFb(x.aiFeedback) + '</details>';
+    }).join('') : '<p class="muted">No AI tutor sessions yet. Open a unit under Speaking and press Start.</p>') +
     '<h3 style="margin-top:26px">Writing</h3>' + (DATA.writing.length ? '<div class="tbl"><table class="t"><thead><tr><th>Date</th><th>Task</th><th>Words</th><th>AI band</th><th>Teacher mark</th><th>Teacher comment</th></tr></thead><tbody>' +
       DATA.writing.slice().sort(function (a, b) { return new Date(b.time) - new Date(a.time); }).map(function (w) { return '<tr><td>' + fdt(w.time) + '</td><td>' + esc(w.level) + ' · ' + esc(w.task) + '</td><td>' + esc(w.words) + '</td><td>' + esc(w.aiBand || '—') + '</td><td>' + (w.mark !== '' && w.mark != null ? '<b>' + esc(w.mark) + '</b>' : '<span class="muted">waiting</span>') + '</td><td>' + esc(w.comment || '') + '</td></tr>'; }).join('') +
       '</tbody></table></div>' : '<p class="muted">No writing sent yet.</p>') + '</main>';
