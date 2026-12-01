@@ -17,7 +17,7 @@ function ls(k, v) { try { if (v === undefined) return localStorage.getItem(k); l
 var loaded = {};
 function load(src) {
   if (!loaded[src]) loaded[src] = new Promise(function (res, rej) {
-    var s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = function () { delete loaded[src]; rej(); }; document.head.appendChild(s);
+    var s = document.createElement('script'); s.src = src + '?v=20261201b'; s.onload = res; s.onerror = function () { delete loaded[src]; rej(); }; document.head.appendChild(s);
   });
   return loaded[src];
 }
