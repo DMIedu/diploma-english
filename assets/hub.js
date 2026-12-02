@@ -17,7 +17,7 @@ function ls(k, v) { try { if (v === undefined) return localStorage.getItem(k); l
 var loaded = {};
 function load(src) {
   if (!loaded[src]) loaded[src] = new Promise(function (res, rej) {
-    var s = document.createElement('script'); s.src = src + '?v=20261201c'; s.onload = res; s.onerror = function () { delete loaded[src]; rej(); }; document.head.appendChild(s);
+    var s = document.createElement('script'); s.src = src + '?v=20261202a'; s.onload = res; s.onerror = function () { delete loaded[src]; rej(); }; document.head.appendChild(s);
   });
   return loaded[src];
 }
@@ -643,13 +643,16 @@ function tutor(n) {
     function start() {
       var who = TUTORS.filter(function (t) { return t.id === tsel; })[0] || TUTORS[0];
       T = TUTOR = { who: who, voice: pickVoice(who.female), hist: [], left: LIMIT, started: 0, state: 'idle', heard: '', interim: '', rec: null, mr: null, chunks: [], stream: null, timer: null, silence: null, dead: false, finishing: false };
-      T.kill = function () { T.dead = true; clearInterval(T.timer); clearTimeout(T.silence); try { if (T.rec) T.rec.abort(); } catch (e) {} try { if (T.mr && T.mr.state !== 'inactive') T.mr.stop(); } catch (e) {} if (T.stream) T.stream.getTracks().forEach(function (t) { t.stop(); }); VOICE = VOICE_SAVE || VOICE; stopAudio(); };
+      T.kill = function () { T.dead = true; try { if (T.ctx) T.ctx.close(); } catch (e) {} clearInterval(T.timer); clearTimeout(T.silence); try { if (T.rec) T.rec.abort(); } catch (e) {} try { if (T.mr && T.mr.state !== 'inactive') T.mr.stop(); } catch (e) {} if (T.stream) T.stream.getTracks().forEach(function (t) { t.stop(); }); VOICE = VOICE_SAVE || VOICE; stopAudio(); };
       $('tgo').disabled = true; $('terr').textContent = '';
       try { var un = new SpeechSynthesisUtterance(' '); un.volume = 0; speechSynthesis.speak(un); } catch (e) {}
+      // Phones (and browsers without speech recognition): the hub listens itself, records everything, and the AI writes down each answer.
+      T.aiEar = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || !SR;
+      if (T.aiEar) { try { T.ctx = new (window.AudioContext || window.webkitAudioContext)(); if (T.ctx.resume) T.ctx.resume(); } catch (e) { T.ctx = null; } }
       var go = function () {
         $('tsetup').hidden = true; $('tlive').hidden = false; $('twho').innerHTML = '<b>' + who.name + '</b> · Unit ' + u.unitNumber;
         T.started = Date.now(); T.timer = setInterval(tick, 1000); tick();
-        if (SR) setupRec();
+        if (T.aiEar && T.ctx && T.stream) setupVad(); else if (SR) setupRec();
         var first = String(ME.name || '').split(' ')[0], q1 = (u.suggestedQuestions || [])[0] || 'Can you tell me a little about yourself?';
         var hello = 'Hello' + (first ? ' ' + first : '') + '! I am ' + who.name + ', your speaking tutor. Today we will talk about ' + u.title.toLowerCase() + '. ' + q1;
         T.hist.push({ role: 'tutor', text: hello }); bubble('tutor', hello); speakT(hello);
@@ -686,6 +689,7 @@ function tutor(n) {
       if (role === 'tutor') d.querySelector('button').onclick = function () { if (T.state !== 'thinking' && !T.finishing) { stopListen(); speakT(text); } };
       $('tchat').appendChild(d);
       d.scrollIntoView({ behavior: 'smooth', block: 'end' });
+      return d;
     }
     function speakT(text, then) {
       state('speaking', T.who.name + ' is speaking… (tap the button to answer straight away)');
@@ -737,13 +741,77 @@ function tutor(n) {
       if (T.dead || T.finishing) return;
       if (T.left <= 0) { finish(true); return; }
       T.heard = ''; T.interim = ''; $('tint').textContent = '';
+      if (T.vad) { T.vad.reset(); state('listening', 'Listening… speak now. Stop for a moment to send.'); return; }
       if (!T.rec) { state('idle', 'Type your answer below and press Send.'); return; }
       state('listening', 'Listening… speak now. Stop for a moment to send.');
       try { T.rec.start(); } catch (e) {}
       // Some phones cannot record and recognise at the same time: if the mic never starts, stop the recording.
       if (T.mr && !T.micOk) setTimeout(function () { if (!T.micOk && T.mr && T.state === 'listening' && !T.dead) { try { T.mr.stop(); } catch (e) {} T.mr = null; try { T.rec.abort(); } catch (e) {} setTimeout(function () { try { T.rec.start(); } catch (e) {} }, 300); } }, 4000);
     }
-    function stopListen() { clearTimeout(T.silence); if (T.state === 'listening') { T.state = 'idle'; try { T.rec.stop(); } catch (e) {} } }
+    function stopListen() { clearTimeout(T.silence); if (T.state === 'listening') { T.state = 'idle'; if (T.rec) try { T.rec.stop(); } catch (e) {} } }
+    /* ---- phone mode: voice-activity detection + WAV clip per answer ---- */
+    function setupVad() {
+      var ctx = T.ctx, sr = ctx.sampleRate, src = ctx.createMediaStreamSource(T.stream), proc = ctx.createScriptProcessor(4096, 1, 1), mute = ctx.createGain();
+      mute.gain.value = 0; src.connect(proc); proc.connect(mute); mute.connect(ctx.destination);
+      var V = T.vad = { sr: sr, noise: 0.008, pre: [], clip: [], speech: false, run: 0, voiced: 0, quiet: 0, proc: proc };
+      V.reset = function () { V.pre = []; V.clip = []; V.speech = false; V.run = 0; V.voiced = 0; V.quiet = 0; $('tint').textContent = ''; };
+      proc.onaudioprocess = function (e) {
+        var d = e.inputBuffer.getChannelData(0), dur = d.length / sr, sum = 0;
+        for (var i = 0; i < d.length; i++) sum += d[i] * d[i];
+        var rms = Math.sqrt(sum / d.length);
+        if (T.state !== 'listening' || T.dead) { if (T.state === 'idle') V.noise = V.noise * 0.97 + Math.min(rms, 0.05) * 0.03; return; }
+        var th = Math.max(0.012, V.noise * 3), c = new Float32Array(d);
+        if (!V.speech) {
+          V.pre.push(c); if (V.pre.length > 4) V.pre.shift();
+          if (rms > th) { V.run += dur; if (V.run >= 0.15) { V.speech = true; V.clip = V.pre.slice(); V.voiced = V.run; V.quiet = 0; } }
+          else { V.run = 0; V.noise = V.noise * 0.98 + Math.min(rms, 0.05) * 0.02; }
+          return;
+        }
+        V.clip.push(c);
+        if (rms > th * 0.7) { V.voiced += dur; V.quiet = 0; } else V.quiet += dur;
+        $('tint').textContent = '🎙 Hearing you… ' + Math.round(V.clip.length * dur) + 's';
+        var total = V.clip.length * dur;
+        if ((V.quiet >= 1.6 && V.voiced >= 0.4) || total >= 25) endClip();
+        else if (V.quiet >= 2.5 && V.voiced < 0.4) V.reset();
+      };
+    }
+    function endClip() {
+      var V = T.vad; if (!V || !V.speech || T.state !== 'listening') return;
+      var clip = V.clip; V.reset(); stopListen();
+      sendClip(wavB64(clip, V.sr));
+    }
+    function wavB64(chunks, sr) {
+      var n = 0, i, j; for (i = 0; i < chunks.length; i++) n += chunks[i].length;
+      var ratio = sr / 16000, len = Math.floor(n / ratio), pcm = new Int16Array(len), all = new Float32Array(n), o = 0;
+      for (i = 0; i < chunks.length; i++) { all.set(chunks[i], o); o += chunks[i].length; }
+      for (i = 0; i < len; i++) { var a = Math.floor(i * ratio), b = Math.min(n, Math.floor((i + 1) * ratio)), acc = 0; for (j = a; j < b; j++) acc += all[j]; var v = acc / Math.max(1, b - a); v = Math.max(-1, Math.min(1, v)); pcm[i] = v < 0 ? v * 0x8000 : v * 0x7fff; }
+      var buf = new ArrayBuffer(44 + pcm.length * 2), dv = new DataView(buf), w = function (p, s) { for (var k = 0; k < s.length; k++) dv.setUint8(p + k, s.charCodeAt(k)); };
+      w(0, 'RIFF'); dv.setUint32(4, 36 + pcm.length * 2, true); w(8, 'WAVE'); w(12, 'fmt '); dv.setUint32(16, 16, true); dv.setUint16(20, 1, true); dv.setUint16(22, 1, true);
+      dv.setUint32(24, 16000, true); dv.setUint32(28, 32000, true); dv.setUint16(32, 2, true); dv.setUint16(34, 16, true); w(36, 'data'); dv.setUint32(40, pcm.length * 2, true);
+      for (i = 0; i < pcm.length; i++) dv.setInt16(44 + i * 2, pcm[i], true);
+      var bytes = new Uint8Array(buf), bin = ''; for (i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+      return btoa(bin);
+    }
+    function sendClip(b64) {
+      if (T.dead) return;
+      var b = bubble('student', '🎙 …');
+      state('thinking', T.who.name + ' is listening to your answer…');
+      var slow = setTimeout(function () { if (T.state === 'thinking' && !T.dead) $('tstate').textContent = T.who.name + ' is still thinking… the internet may be slow.'; }, 8000);
+      A.call('tutorTurn', { unit: u, history: T.hist.map(function (m) { return { role: m.role, text: m.text }; }), tutor: T.who.name, secondsLeft: T.left, audio: b64 }).then(function (r) {
+        clearTimeout(slow);
+        if (T.dead) return;
+        if (authFail(r)) return;
+        if (!r.ok) { b.querySelector('.tb').textContent = '🎙 (not sent)'; state('idle', (r.error || 'Connection problem.') + ' Tap the microphone and say it again.'); return; }
+        if (r.model) try { console.log('[tutor] ' + r.model + ' ' + r.ms + ' ms (audio)'); } catch (e) {}
+        var said = String(r.heard || '').trim();
+        if (said) { b.querySelector('.tb').textContent = said; T.hist.push({ role: 'student', text: said }); }
+        else b.querySelector('.tb').textContent = '🎙 (not clear)';
+        T.hist.push({ role: 'tutor', text: r.reply });
+        bubble('tutor', r.reply, said ? r.correction : null);
+        if (T.left <= 0 || r.limit) { speakT(r.reply, function () { finish(true); }); return; }
+        speakT(r.reply);
+      });
+    }
     function sendHeard() {
       var t = (T.heard + ' ' + T.interim).replace(/\s+/g, ' ').trim();
       if (!t || T.state !== 'listening') return;
@@ -752,7 +820,7 @@ function tutor(n) {
     }
     $('tmic').onclick = function () {
       if (T.finishing) return;
-      if (T.state === 'listening') { if ((T.heard + T.interim).trim()) sendHeard(); return; }
+      if (T.state === 'listening') { if (T.vad) { endClip(); return; } if ((T.heard + T.interim).trim()) sendHeard(); return; }
       if (T.state === 'speaking') { stopAudio(); if (T.fin) T.fin(); return; }
       if (T.state === 'idle') { if (T.hist.length && T.hist[T.hist.length - 1].role === 'student') say(null); else listen(); }
     };
