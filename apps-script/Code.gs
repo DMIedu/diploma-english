@@ -26,7 +26,8 @@ var AI_ACTIONS = ['tutorTurn', 'tutorFinish', 'submitWriting'];
 var TUTOR_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-3.5-flash'];
 function locked_(fn) { var l = LockService.getScriptLock(); l.waitLock(25000); try { return fn(); } finally { l.releaseLock(); } }   // AI speaking tutor: replies per student per day; session length
 var BRANCHES = ['Jaffna', 'Nelliady', 'Chavakachcheri', 'Chunnakam', 'Kilinochchi', 'Sandilipay'];
-var HUB_URL = 'https://dmiedu.github.io/diploma-english/';
+var HUB_URL_DEFAULT = 'https://dmiedu.github.io/diploma-english/';
+function hubUrl_() { var u = PropertiesService.getScriptProperties().getProperty('HUB_URL') || HUB_URL_DEFAULT; return /\/$/.test(u) ? u : u + '/'; }
 var VOCAB_TESTS = ['Vocabulary Test 1', 'Vocabulary Test 2', 'Vocabulary Test 3', 'Vocabulary Test 4'];
 
 // New columns are always added at the END so existing data never moves.
