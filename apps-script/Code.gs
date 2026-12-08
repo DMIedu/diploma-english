@@ -602,7 +602,7 @@ function reportHtml_(greeting, rows) {
     h += '</table><p style="margin:6px 0">Vocabulary tests done: ' + s.vocabTests.map(function (v, i) { return 'Test ' + (i + 1) + ' <b>' + v + '%</b>'; }).join(' · ') + '</p>' +
       (s.Writing.toMark ? '<p style="margin:0">Writing waiting to mark: <b>' + s.Writing.toMark + '</b></p>' : '');
   });
-  return h + '<p style="margin-top:18px"><a href="' + HUB_URL + 'admin.html">Open the staff panel</a> for each student\'s details.</p><p style="color:#777">DMI Computer Education · Since 2008</p></div>';
+  return h + '<p style="margin-top:18px"><a href="' + hubUrl_() + 'admin.html">Open the staff panel</a> for each student\'s details.</p><p style="color:#777">DMI Computer Education · Since 2008</p></div>';
 }
 
 // ---------------- AI (key stays in Script Properties) ----------------
