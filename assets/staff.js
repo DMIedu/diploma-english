@@ -77,6 +77,8 @@ function studentSum(id) {
 
 /* ---------- auth & shell ---------- */
 function login(msg) {
+  detachPortal();
+  $('ptitle').textContent = 'Staff panel';
   ME = null; $('nav').hidden = true; $('who').innerHTML = '';
   app.innerHTML = '<main class="wrap"><form class="card" id="lf" style="max-width:420px;margin:30px auto;border:2px solid var(--ink)" novalidate><h2>Staff sign-in</h2><p class="muted" style="margin-top:0">For DMI admins, branch managers and teachers.</p><label for="le">Email</label><input type="email" id="le" autocomplete="username"><label for="lp">Password</label><input type="password" id="lp" autocomplete="current-password"><div class="err" id="lerr" role="alert">' + esc(msg || '') + '</div><button class="btn pri" style="width:100%" id="lb">Sign in</button></form></main>';
   $('lf').onsubmit = function (e) {
@@ -91,7 +93,8 @@ function start() {
   $('ptitle').textContent = isHead() ? 'Admin panel' : isBranch() ? 'Branch panel · ' + (ME.branch || '') : 'Teacher panel';
   $('who').innerHTML = '<b>' + esc(ME.name || ME.email) + '</b><span>' + esc(roleName(ME.role)) + (isBranch() ? ' · ' + esc(ME.branch || '') : '') + ' · <a href="#" id="pwl" style="color:#ffe600">Password</a> · <a href="#" id="lo" style="color:#ffe600">Sign out</a></span>';
   $('lo').onclick = function (e) { e.preventDefault(); call('logout').then(function () { try { sessionStorage.removeItem(TK); } catch (e) {} login(); }); };
-  $('pwl').onclick = function (e) { e.preventDefault(); changePw(); };
+  if (portalState) $('pwl').replaceWith(document.createTextNode('Staff Portal'));
+  else $('pwl').onclick = function (e) { e.preventDefault(); changePw(); };
   var items = isAdmin() ? [['dash', 'Dashboard'], ['apps', 'Applications <span id="pc"></span>'], ['students', 'Students'], ['batches', 'Batches'], ['results', 'Results'], ['writing', 'Writing <span id="wcnt"></span>']].concat(isHead() ? [['staff', 'Staff']] : [])
                         : [['dash', 'My batches'], ['students', 'My students'], ['writing', 'Writing <span id="wcnt"></span>']];
   $('navin').innerHTML = items.map(function (i) { return '<a href="#' + i[0] + '" data-r="' + i[0] + '">' + i[1] + '</a>'; }).join('');
@@ -396,5 +399,79 @@ function writing() {
   draw();
 }
 
-if (tok()) call('adminMe').then(function (r) { if (r.ok) { ME = r.user; start(); } else if (r.code !== 'AUTH') login(r.error); }); else login();
+/* The portal sends a one-time code to its own popup. The verifier never leaves
+   this tab except for the exchange with the configured Diploma backend. */
+var portalKey = TK + '_portal_v1', portalState = '', portalParent = window.opener;
+var portalWaiting = false, portalTimer, portalVerifier = '';
+function detachPortal() {
+  clearTimeout(portalTimer);
+  portalWaiting = false; portalState = ''; portalVerifier = '';
+  window.removeEventListener('message', portalMessage);
+  try { sessionStorage.removeItem(portalKey); } catch (e) {}
+}
+function portalFail() {
+  if (!portalWaiting) return;
+  login('Open Diploma in English LMS again from DMI Staff Portal, or sign in here.');
+}
+function portalMessage(ev) {
+  var m = ev.data || {};
+  if (!portalParent || ev.source !== portalParent || !portalState || m.state !== portalState) return;
+  if (!/^https:\/\/[a-z0-9-]+-script\.googleusercontent\.com$/.test(ev.origin) && ev.origin !== 'https://script.google.com') return;
+  if (m.type === 'DMI_END_V1') {
+    if (tok()) call('logout');
+    try { sessionStorage.removeItem(TK); } catch (e) {}
+    detachPortal();
+    ME = null; document.body.textContent = 'Signed out of DMI Staff Portal.';
+    location.replace(location.pathname);
+    return;
+  }
+  if (!portalWaiting || !portalVerifier || m.type !== 'DMI_CODE_V1') return;
+  if (typeof m.code !== 'string' || !/^[0-9a-f]{64}$/.test(m.code)) return portalFail();
+  var request = { state: portalState, code: m.code, verifier: portalVerifier };
+  portalVerifier = '';
+  call('portalDiplomaV1', request).then(function (r) {
+    if (!portalWaiting || portalState !== request.state) return;
+    var branches = ['Jaffna', 'Nelliady', 'Chavakachcheri', 'Chunnakam', 'Kilinochchi', 'Sandilipay'];
+    if (!r.ok || !r.token || !r.user || r.user.role !== 'Branch' || !r.user.active || branches.indexOf(r.user.branch) < 0) return portalFail();
+    try {
+      sessionStorage.setItem(portalKey, portalState);
+      sessionStorage.setItem(TK, r.token);
+    } catch (e) { return portalFail(); }
+    clearTimeout(portalTimer); portalWaiting = false;
+    ME = r.user; start();
+  }).catch(portalFail);
+}
+function beginPortalLogin() {
+  if (location.hash.indexOf('#dmi-portal=') !== 0) {
+    try { portalState = sessionStorage.getItem(portalKey) || ''; } catch (e) {}
+    if (portalState && tok()) window.addEventListener('message', portalMessage);
+    else portalState = '';
+    return false;
+  }
+  var match = /^#dmi-portal=([0-9a-f]{64})$/.exec(location.hash);
+  portalWaiting = true;
+  try {
+    history.replaceState(null, '', location.pathname + location.search);
+    sessionStorage.removeItem(TK); sessionStorage.removeItem(portalKey);
+    if (!match || !portalParent || !window.crypto || !window.crypto.subtle) { portalFail(); return true; }
+    portalState = match[1];
+    app.innerHTML = '<div class="loading" role="status">Signing in with DMI Staff Portal…</div>';
+    window.addEventListener('message', portalMessage);
+    portalTimer = setTimeout(portalFail, 45000);
+    var bytes = window.crypto.getRandomValues(new Uint8Array(32));
+    var verifier = Array.from(bytes, function (b) { return ('0' + b.toString(16)).slice(-2); }).join('');
+    window.crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier)).then(function (digest) {
+      if (!portalWaiting) return;
+      var raw = String.fromCharCode.apply(null, new Uint8Array(digest));
+      var challenge = btoa(raw).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+      portalVerifier = verifier;
+      // Apps Script uses a sandbox origin. Only the public challenge and state are sent.
+      portalParent.postMessage({ type: 'DMI_READY_V1', state: portalState, challenge: challenge }, '*');
+    }).catch(portalFail);
+  } catch (e) { portalFail(); }
+  return true;
+}
+if (!beginPortalLogin()) {
+  if (tok()) call('adminMe').then(function (r) { if (r.ok) { ME = r.user; start(); } else if (r.code !== 'AUTH') login(r.error); }); else login();
+}
 })();
